@@ -26,7 +26,7 @@ ouc_fw_host_down() {
       ula6=$(. /run/opencode-unlimited/net.env 2>/dev/null; echo "${OUC6_PFX:-}")
     fi
     if [ -n "$ula6" ]; then
-      while ip6tables -t nat -D POSTROUTING -s "${ula6}" ! -o "$veth_h" -j MASQUERADE 2>/dev/null; do :; done
+      while ip6tables -t nat -D POSTROUTING -s "${ula6}::/64" ! -o "$veth_h" -j MASQUERADE 2>/dev/null; do :; done
     fi
     while ip6tables -D FORWARD -i "$veth_h" -j ACCEPT 2>/dev/null; do :; done
     while ip6tables -D FORWARD -o "$veth_h" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null; do :; done
@@ -88,28 +88,28 @@ ouc_fw_ns_guard() {
     ip netns exec "$ns" iptables -m owner -h >/dev/null 2>&1 && has_owner=1
     ip netns exec "$ns" iptables -N OUC_LEAKGUARD 2>/dev/null || true
     ip netns exec "$ns" iptables -F OUC_LEAKGUARD
-    ip netns exec "$ns" iptables -A OUC_LEAKGUARD -o lo -j ACCEPT
-    ip netns exec "$ns" iptables -A OUC_LEAKGUARD $ct ESTABLISHED,RELATED -j ACCEPT
-    ip netns exec "$ns" iptables -A OUC_LEAKGUARD -o CloudflareWARP -j ACCEPT
+    ip netns exec "$ns" iptables -I OUC_LEAKGUARD 1 -j DROP
+    ip netns exec "$ns" iptables -I OUC_LEAKGUARD 1 -o CloudflareWARP -j ACCEPT
+    ip netns exec "$ns" iptables -I OUC_LEAKGUARD 1 $ct ESTABLISHED,RELATED -j ACCEPT
+    ip netns exec "$ns" iptables -I OUC_LEAKGUARD 1 -o lo -j ACCEPT
     if [ "$has_owner" = 1 ]; then
-      ip netns exec "$ns" iptables -A OUC_LEAKGUARD -m owner --uid-owner 0 -o "$veth_n" -j ACCEPT
+      ip netns exec "$ns" iptables -I OUC_LEAKGUARD 4 -m owner --uid-owner 0 -o "$veth_n" -j ACCEPT
     else
-      ip netns exec "$ns" iptables -A OUC_LEAKGUARD -o "$veth_n" -d 162.159.0.0/16 -j ACCEPT
-      ip netns exec "$ns" iptables -A OUC_LEAKGUARD -o "$veth_n" -d 188.114.0.0/16 -j ACCEPT
-      ip netns exec "$ns" iptables -A OUC_LEAKGUARD -o "$veth_n" -d 104.16.0.0/12 -j ACCEPT
-      ip netns exec "$ns" iptables -A OUC_LEAKGUARD -o "$veth_n" -d 172.64.0.0/13 -j ACCEPT
-      ip netns exec "$ns" iptables -A OUC_LEAKGUARD -o "$veth_n" -d 1.1.1.1/32 -j ACCEPT
-      ip netns exec "$ns" iptables -A OUC_LEAKGUARD -o "$veth_n" -d 1.0.0.1/32 -j ACCEPT
+      ip netns exec "$ns" iptables -I OUC_LEAKGUARD 4 -o "$veth_n" -d 162.159.0.0/16 -j ACCEPT
+      ip netns exec "$ns" iptables -I OUC_LEAKGUARD 5 -o "$veth_n" -d 188.114.0.0/16 -j ACCEPT
+      ip netns exec "$ns" iptables -I OUC_LEAKGUARD 6 -o "$veth_n" -d 104.16.0.0/12 -j ACCEPT
+      ip netns exec "$ns" iptables -I OUC_LEAKGUARD 7 -o "$veth_n" -d 172.64.0.0/13 -j ACCEPT
+      ip netns exec "$ns" iptables -I OUC_LEAKGUARD 8 -o "$veth_n" -d 1.1.1.1/32 -j ACCEPT
+      ip netns exec "$ns" iptables -I OUC_LEAKGUARD 9 -o "$veth_n" -d 1.0.0.1/32 -j ACCEPT
     fi
-    ip netns exec "$ns" iptables -A OUC_LEAKGUARD -j DROP
     ip netns exec "$ns" iptables -C OUTPUT -j OUC_LEAKGUARD 2>/dev/null || ip netns exec "$ns" iptables -I OUTPUT 1 -j OUC_LEAKGUARD
 
     ip netns exec "$ns" ip6tables -N OUC_LEAKGUARD 2>/dev/null || true
     ip netns exec "$ns" ip6tables -F OUC_LEAKGUARD
-    ip netns exec "$ns" ip6tables -A OUC_LEAKGUARD -o lo -j ACCEPT
-    ip netns exec "$ns" ip6tables -A OUC_LEAKGUARD $ct ESTABLISHED,RELATED -j ACCEPT
-    ip netns exec "$ns" ip6tables -A OUC_LEAKGUARD -o CloudflareWARP -j ACCEPT
-    ip netns exec "$ns" ip6tables -A OUC_LEAKGUARD -j DROP
+    ip netns exec "$ns" ip6tables -I OUC_LEAKGUARD 1 -j DROP
+    ip netns exec "$ns" ip6tables -I OUC_LEAKGUARD 1 -o CloudflareWARP -j ACCEPT
+    ip netns exec "$ns" ip6tables -I OUC_LEAKGUARD 1 $ct ESTABLISHED,RELATED -j ACCEPT
+    ip netns exec "$ns" ip6tables -I OUC_LEAKGUARD 1 -o lo -j ACCEPT
     ip netns exec "$ns" ip6tables -C OUTPUT -j OUC_LEAKGUARD 2>/dev/null || ip netns exec "$ns" ip6tables -I OUTPUT 1 -j OUC_LEAKGUARD
   else
     ip netns exec "$ns" nft -f - <<EOF
@@ -132,7 +132,7 @@ ouc_fw_ns_check() {
   local ns="$1" be
   be=$(ouc_fw_backend) || return 1
   if [ "$be" = "iptables" ]; then
-    ip netns exec "$ns" iptables -nL OUC_LEAKGUARD >/dev/null 2>&1 && ip netns exec "$ns" ip6tables -nL OUC_LEAKGUARD >/dev/null 2>&1
+    ip netns exec "$ns" iptables -S OUC_LEAKGUARD 2>/dev/null | grep -q -- "-j DROP" && ip netns exec "$ns" ip6tables -S OUC_LEAKGUARD 2>/dev/null | grep -q -- "-j DROP"
   else
     ip netns exec "$ns" nft list table inet ouc_guard >/dev/null 2>&1
   fi

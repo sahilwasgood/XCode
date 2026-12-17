@@ -52,6 +52,11 @@ ouc_lock_alive() {
 ouc_netns_up() {
   if ip netns list 2>/dev/null | grep -qw "^$OUC_NS" && ip link show "$OUC_VETH_H" >/dev/null 2>&1 && [ -f "$OUC_RUN_DIR/net.env" ]; then
     . "$OUC_RUN_DIR/net.env"
+    if [ -n "${OUC6_PFX:-}" ]; then
+      ip -6 addr add "${OUC6_PFX}::1/64" dev "$OUC_VETH_H" 2>/dev/null || true
+      ip netns exec "$OUC_NS" ip -6 addr add "${OUC6_PFX}::2/64" dev "$OUC_VETH_N" 2>/dev/null || true
+      ip netns exec "$OUC_NS" ip -6 route add default via "${OUC6_PFX}::1" dev "$OUC_VETH_N" 2>/dev/null || true
+    fi
     ouc_fw_host_up "$OUC_NS_IP" "$OUC_VETH_H"
     ouc_fw_ns_guard "$OUC_NS" "$OUC_VETH_N"
     return 0
@@ -61,6 +66,8 @@ ouc_netns_up() {
   if ip netns list 2>/dev/null | grep -qw "^$OUC_NS"; then
     for p in $(ip netns pids "$OUC_NS" 2>/dev/null); do kill -TERM "$p" 2>/dev/null || true; done
     sleep 1
+    for p in $(ip netns pids "$OUC_NS" 2>/dev/null); do kill -KILL "$p" 2>/dev/null || true; done
+    sleep 1
     ip netns del "$OUC_NS" 2>/dev/null || true
   fi
 
@@ -69,24 +76,24 @@ $(ouc_pick_subnet)
 EOF
   OUC6_PFX="fd00:$(echo "$OUC_HOST_IP" | awk -F. '{print $2":"$3}')"
   printf 'OUC_HOST_IP=%s\nOUC_NS_IP=%s\nOUC6_PFX=%s\n' "$OUC_HOST_IP" "$OUC_NS_IP" "$OUC6_PFX" > "$OUC_RUN_DIR/net.env"
-  ip addr add "${OUC6_PFX}::1/64" dev "$OUC_VETH_H" 2>/dev/null || true
-  [ -f "$OUC_RUN_DIR/prev_ip6_forward" ] || cat /proc/sys/net/ipv6/conf/all/forwarding > "$OUC_RUN_DIR/prev_ip6_forward" 2>/dev/null || true
+  [ -s "$OUC_RUN_DIR/prev_ip6_forward" ] || cat /proc/sys/net/ipv6/conf/all/forwarding > "$OUC_RUN_DIR/prev_ip6_forward" 2>/dev/null || true
   sysctl -q -w net.ipv6.conf.all.forwarding=1 2>/dev/null || true
 
-  ip netns add "$OUC_NS"
+  ip netns add "$OUC_NS" || return 1
   ip -n "$OUC_NS" link set lo up
-  ip link add "$OUC_VETH_H" type veth peer name "$OUC_VETH_N"
-  ip link set "$OUC_VETH_N" netns "$OUC_NS"
-  ip addr add "${OUC_HOST_IP}/30" dev "$OUC_VETH_H"
-  ip link set "$OUC_VETH_H" up
+  ip link add "$OUC_VETH_H" type veth peer name "$OUC_VETH_N" || return 1
+  ip link set "$OUC_VETH_N" netns "$OUC_NS" || return 1
+  ip addr add "${OUC_HOST_IP}/30" dev "$OUC_VETH_H" || return 1
+  ip link set "$OUC_VETH_H" up || return 1
+  ip -6 addr add "${OUC6_PFX}::1/64" dev "$OUC_VETH_H" 2>/dev/null || true
   ip netns exec "$OUC_NS" sysctl -q -w "net.ipv6.conf.${OUC_VETH_N}.disable_ipv6=0" net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.default.disable_ipv6=0 2>/dev/null || true
-  ip -n "$OUC_NS" addr add "${OUC_NS_IP}/30" dev "$OUC_VETH_N"
-  ip -n "$OUC_NS" link set "$OUC_VETH_N" up
-  ip -n "$OUC_NS" route add default via "$OUC_HOST_IP"
+  ip -n "$OUC_NS" addr add "${OUC_NS_IP}/30" dev "$OUC_VETH_N" || return 1
+  ip -n "$OUC_NS" link set "$OUC_VETH_N" up || return 1
+  ip -n "$OUC_NS" route add default via "$OUC_HOST_IP" || return 1
   ip -n "$OUC_NS" addr add "${OUC6_PFX}::2/64" dev "$OUC_VETH_N" 2>/dev/null || true
   ip -n "$OUC_NS" route add default via "${OUC6_PFX}::1" dev "$OUC_VETH_N" 2>/dev/null || true
 
-  [ -f "$OUC_RUN_DIR/prev_ip_forward" ] || cat /proc/sys/net/ipv4/ip_forward > "$OUC_RUN_DIR/prev_ip_forward" 2>/dev/null || true
+  [ -s "$OUC_RUN_DIR/prev_ip_forward" ] || cat /proc/sys/net/ipv4/ip_forward > "$OUC_RUN_DIR/prev_ip_forward" 2>/dev/null || true
   sysctl -q -w net.ipv4.ip_forward=1 2>/dev/null || true
 
   ouc_fw_host_up "$OUC_NS_IP" "$OUC_VETH_H"
@@ -145,7 +152,7 @@ ouc_start_keeper() {
     ouc_lock_alive "$OUC_RUN_DIR/keeper.run.lock" && return 0
     sleep 0.2
   done
-  return 0
+  return 1
 }
 
 ouc_ensure_warp_up() {
@@ -161,7 +168,7 @@ ouc_ensure_warp_up() {
       sleep 2
       ouc_wo status | head -n1 | grep -q Connected && exit 0
     done
-    exit 0
+    exit 1
   ) 9>"$OUC_RUN_DIR/warp.lock"
 }
 
@@ -169,7 +176,7 @@ ouc_cmd_start() {
   mkdir -p "$OUC_RUN_DIR/mnt" "$OUC_WARP_RUN" "$OUC_WARP_STATE" "$OUC_LOG_DIR/warp"
   chmod 0755 "$OUC_RUN_DIR" "$OUC_RUN_DIR/mnt"
   exec 7>"$OUC_RUN_DIR/ctl.lock"
-  flock 7
+  flock -w 180 7 || return 1
 
   if ip netns list 2>/dev/null | grep -qw "^$OUC_NS" \
     && ouc_lock_alive "$OUC_RUN_DIR/warp-svc.lock" \
@@ -185,17 +192,31 @@ ouc_cmd_start() {
   ouc_ensure_warp_up
 }
 
+ouc_kill_pidfile() {
+  local pf="$1" expect="$2" p
+  [ -f "$pf" ] || return 0
+  p=$(cat "$pf" 2>/dev/null || true)
+  [ -n "$p" ] || return 0
+  # verify the pid still belongs to our unit before signalling (finding 13)
+  if [ -r "/proc/$p/cmdline" ] && ! grep -qa "$expect" "/proc/$p/cmdline" 2>/dev/null; then
+    return 0
+  fi
+  kill -TERM -- "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null || true
+  local i
+  for i in 1 2 3 4 5; do
+    kill -0 "$p" 2>/dev/null || return 0
+    sleep 1
+  done
+  kill -KILL -- "-$p" 2>/dev/null || kill -KILL "$p" 2>/dev/null || true
+}
+
 ouc_cmd_stop() {
   mkdir -p "$OUC_RUN_DIR"
   exec 7>"$OUC_RUN_DIR/ctl.lock"
-  flock 7
+  flock -w 180 7 || return 1
   local p
-  for pf in "$OUC_RUN_DIR/keeper.pid" "$OUC_RUN_DIR/warp-svc.pid"; do
-    if [ -f "$pf" ]; then
-      p=$(cat "$pf" 2>/dev/null || true)
-      [ -n "$p" ] && kill -TERM "$p" 2>/dev/null || true
-    fi
-  done
+  ouc_kill_pidfile "$OUC_RUN_DIR/keeper.pid" "warp-keeper"
+  ouc_kill_pidfile "$OUC_RUN_DIR/warp-svc.pid" "warp-svc"
   if ip netns list 2>/dev/null | grep -qw "^$OUC_NS"; then
     for p in $(ip netns pids "$OUC_NS" 2>/dev/null); do kill -TERM "$p" 2>/dev/null || true; done
     sleep 1
@@ -205,17 +226,17 @@ ouc_cmd_stop() {
   ip link del "$OUC_VETH_H" 2>/dev/null || true
   ouc_fw_host_down "$OUC_VETH_H"
   if [ -f "$OUC_RUN_DIR/prev_ip6_forward" ]; then
-    sysctl -q -w "net.ipv6.conf.all.forwarding=$(cat "$OUC_RUN_DIR/prev_ip6_forward" 2>/dev/null || echo 0)" 2>/dev/null || true
+    sysctl -q -w "net.ipv6.conf.all.forwarding=$(v=$(cat "$OUC_RUN_DIR/prev_ip6_forward" 2>/dev/null); case "$v" in ""|*[!0-9]*) echo 0;; *) echo "$v";; esac)" 2>/dev/null || true
   fi
   if [ -f "$OUC_RUN_DIR/net.env" ]; then
     . "$OUC_RUN_DIR/net.env"
     [ -n "${OUC6_PFX:-}" ] && ip -6 addr del "${OUC6_PFX}::1/64" dev "$OUC_VETH_H" 2>/dev/null || true
   fi
   if [ -f "$OUC_RUN_DIR/prev_ip_forward" ]; then
-    sysctl -q -w "net.ipv4.ip_forward=$(cat "$OUC_RUN_DIR/prev_ip_forward" 2>/dev/null || echo 0)" 2>/dev/null || true
+    sysctl -q -w "net.ipv4.ip_forward=$(v=$(cat "$OUC_RUN_DIR/prev_ip_forward" 2>/dev/null); case "$v" in ""|*[!0-9]*) echo 0;; *) echo "$v";; esac)" 2>/dev/null || true
   fi
   flock -u 7 2>/dev/null || true
-  rm -rf "$OUC_RUN_DIR"
+  find "$OUC_RUN_DIR" -mindepth 1 -maxdepth 1 ! -name '*.lock' -exec rm -rf {} + 2>/dev/null || true
 }
 
 ouc_cmd_v6() {
@@ -259,9 +280,38 @@ os.execvp("bash", ["bash", "-c", "curl -6 -fsS -m 8 https://api64.ipify.org || c
 PY
 }
 
+ouc_same64() {
+  local a="${1%%:*:*:*:*}" b="${2%%:*:*:*:*}"
+  [ "$a" = "$b" ]
+}
+
 ouc_cmd_hop() {
   ouc_cmd_start || return 1
-  local new_v6=""
+  local old_v6="" new_v6=""
+  old_v6=$(ouc_cmd_v6 2>/dev/null || true)
+  # Fast path: disconnect/connect alone usually allocates a fresh egress /64
+  # (verified live) without registration churn. Fall through to full
+  # re-register only if the /64 did not change or reconnect failed.
+  new_v6=$(
+    flock 9
+    ouc_w disconnect
+    ouc_w connect
+    local v=""
+    for i in $(seq 1 8); do
+      sleep 2
+      if ouc_wo status | head -n1 | grep -q Connected; then
+        v=$(ouc_cmd_v6 2>/dev/null || true)
+        [ -n "$v" ] && { printf '%s\n' "$v"; exit 0; }
+      fi
+    done
+    exit 1
+  ) 9>"$OUC_RUN_DIR/warp.lock"
+  if [ -n "$new_v6" ] && [ -n "$old_v6" ] && ! ouc_same64 "$new_v6" "$old_v6"; then
+    printf '%s\n' "$new_v6"; return 0
+  fi
+  if [ -n "$new_v6" ] && [ -z "$old_v6" ]; then
+    printf '%s\n' "$new_v6"; return 0
+  fi
   new_v6=$(
     flock 9
     ouc_w disconnect
@@ -304,8 +354,11 @@ ouc_cmd_enter() {
   local envfile="$1" real_bin="$2"
   shift 2
   ip netns list 2>/dev/null | grep -qw "^$OUC_NS" || ouc_cmd_start || return 1
+  ouc_wo status | head -n1 | grep -q Connected || { echo "xcode: warp not connected, refusing to launch into dead lane" >&2; return 1; }
+  ouc_fw_ns_check "$OUC_NS" || { echo "xcode: leakguard incomplete, refusing to launch" >&2; return 1; }
   local uid="${SUDO_UID:-$(id -u)}" gid="${SUDO_GID:-$(id -g)}" uname="${SUDO_USER:-$(id -un)}"
   mkdir -p "$OUC_RUN_DIR/mnt"
+  exec 7>&-
   exec nsenter --net="/var/run/netns/$OUC_NS" unshare -m python3 - "$uid" "$gid" "$uname" "$OUC_RUN_DIR/mnt" "$envfile" "$real_bin" "$@" <<'PY'
 import os, random, select, shutil, signal, socket, subprocess, sys
 
@@ -313,6 +366,22 @@ os.umask(0o022)
 uid, gid, uname = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 mnt, envfile, real_bin = sys.argv[4], sys.argv[5], sys.argv[6]
 args = sys.argv[7:]
+
+_env_raw = b""
+try:
+    with open(envfile, "rb") as f:
+        _env_raw = f.read()
+except Exception:
+    pass
+try:
+    os.unlink(envfile)
+except Exception:
+    pass
+_early_env = {}
+for _item in _env_raw.split(b"\x00"):
+    if b"=" in _item:
+        _k, _v = _item.split(b"=", 1)
+        _early_env[_k.decode(errors="surrogateescape")] = _v.decode(errors="surrogateescape")
 
 subprocess.run(["mount", "--make-rprivate", "/"], check=True)
 subprocess.run(["mount", "-t", "tmpfs", "-o", "size=2M,mode=0755", "tmpfs", mnt], check=True)
@@ -445,22 +514,10 @@ except Exception:
 os.setgid(gid)
 os.setuid(uid)
 
-env = {}
-try:
-    with open(envfile, "rb") as f:
-        raw = f.read()
-    for item in raw.split(b"\x00"):
-        if b"=" in item:
-            k, v = item.split(b"=", 1)
-            env[k.decode(errors="surrogateescape")] = v.decode(errors="surrogateescape")
-finally:
-    try:
-        os.unlink(envfile)
-    except Exception:
-        pass
-
+env = _early_env
 if not env:
-    env = dict(os.environ)
+    print("xcode: launcher environment unreadable, refusing to start with sudo env", file=sys.stderr)
+    sys.exit(1)
 
 os.execvpe(real_bin, [real_bin] + args, env)
 PY

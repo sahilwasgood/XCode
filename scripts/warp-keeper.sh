@@ -17,6 +17,11 @@ flock -n 8 || exit 0
 echo $$ > "$OUC_RUN_DIR/keeper.pid"
 exec 7>&-
 
+PROBE_FAIL=0
+probe_ok() {
+  ip netns exec "$OUC_NS" curl -s -m 10 https://1.1.1.1/cdn-cgi/trace 2>/dev/null | grep -q "warp=on"
+}
+
 ensure_connected() {
   ouc_wo status | head -n1 | grep -q Connected && return 0
   ouc_w connect
@@ -45,7 +50,22 @@ while true; do
   ) 9>"$OUC_RUN_DIR/warp.lock"; then
     :
   fi
+  if ouc_wo status | head -n1 | grep -q Connected; then
+    if probe_ok; then PROBE_FAIL=0; else PROBE_FAIL=$((PROBE_FAIL + 1)); fi
+    if [ "$PROBE_FAIL" -ge 2 ]; then
+      echo "$(date '+%m-%d %H:%M:%S') egress probe failed x$PROBE_FAIL - forcing re-register" >> "$OUC_LOG_DIR/keeper.log"
+      (
+        flock -w 60 9 || exit 0
+        ouc_w disconnect
+        ouc_w registration delete
+        ouc_w registration new || true
+        ouc_w mode warp
+        ouc_w connect
+      ) 9>"$OUC_RUN_DIR/warp.lock"
+      PROBE_FAIL=0
+    fi
+  fi
   ouc_trim_log "$OUC_LOG_DIR/keeper.log"
   ouc_trim_log "$OUC_LOG_DIR/warp-svc.log"
-  sleep 45
+  sleep 45 7>&- 8>&- 9>&-
 done

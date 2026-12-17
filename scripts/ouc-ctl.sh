@@ -6,15 +6,18 @@ SCRIPT_DIR=$(cd "$(dirname "$(readlink -f "$0")")" 2>/dev/null && pwd)
 
 case "${1:-status}" in
   start)
-    sudo "$OUC_ROOT_BIN" start
+    sudo "$OUC_ROOT_BIN" start || exit 1
+    mkdir -p "$OUC_USER_DATA/guard"
     if flock -n "$OUC_USER_DATA/guard/guard.lock" true 2>/dev/null; then
-      mkdir -p "$OUC_USER_DATA/guard"
       setsid bash "$SCRIPT_DIR/zen-guard.sh" </dev/null >/dev/null 2>&1 &
     fi
     ;;
   stop)
     if [ -f "$OUC_USER_DATA/guard/guard.pid" ]; then
-      kill -TERM "$(cat "$OUC_USER_DATA/guard/guard.pid" 2>/dev/null)" 2>/dev/null || true
+      GP=$(cat "$OUC_USER_DATA/guard/guard.pid" 2>/dev/null || true)
+      if [ -n "$GP" ] && [ -r "/proc/$GP/cmdline" ] && grep -qa "zen-guard" "/proc/$GP/cmdline" 2>/dev/null; then
+        kill -TERM -- "-$GP" 2>/dev/null || kill -TERM "$GP" 2>/dev/null || true
+      fi
     fi
     sudo "$OUC_ROOT_BIN" stop
     ;;

@@ -38,15 +38,15 @@ ouc_warp_svc_bin() {
 ouc_w() {
   local wb
   wb=$(ouc_warp_bin) || return 1
-  STATE_DIRECTORY="$OUC_WARP_STATE" RUNTIME_DIRECTORY="$OUC_WARP_RUN" "$wb" --accept-tos "$@" >/dev/null 2>&1 && return 0
-  STATE_DIRECTORY="$OUC_WARP_STATE" RUNTIME_DIRECTORY="$OUC_WARP_RUN" "$wb" "$@" >/dev/null 2>&1
+  STATE_DIRECTORY="$OUC_WARP_STATE" RUNTIME_DIRECTORY="$OUC_WARP_RUN" timeout 15 "$wb" --accept-tos "$@" >/dev/null 2>&1 && return 0
+  STATE_DIRECTORY="$OUC_WARP_STATE" RUNTIME_DIRECTORY="$OUC_WARP_RUN" timeout 15 "$wb" "$@" >/dev/null 2>&1
 }
 
 ouc_wo() {
   local wb
   wb=$(ouc_warp_bin) || return 1
-  STATE_DIRECTORY="$OUC_WARP_STATE" RUNTIME_DIRECTORY="$OUC_WARP_RUN" "$wb" --accept-tos "$@" 2>/dev/null && return 0
-  STATE_DIRECTORY="$OUC_WARP_STATE" RUNTIME_DIRECTORY="$OUC_WARP_RUN" "$wb" "$@" 2>/dev/null
+  STATE_DIRECTORY="$OUC_WARP_STATE" RUNTIME_DIRECTORY="$OUC_WARP_RUN" timeout 15 "$wb" --accept-tos "$@" 2>/dev/null && return 0
+  STATE_DIRECTORY="$OUC_WARP_STATE" RUNTIME_DIRECTORY="$OUC_WARP_RUN" timeout 15 "$wb" "$@" 2>/dev/null
 }
 
 ouc_trim_log() {
@@ -54,7 +54,8 @@ ouc_trim_log() {
   [ -f "$f" ] || return 0
   sz=$(wc -c < "$f" 2>/dev/null || echo 0)
   if [ "$sz" -gt "$max" ]; then
-    tail -c 262144 "$f" > "$f.tmp" 2>/dev/null && mv -f "$f.tmp" "$f" 2>/dev/null || true
+    tail -c 262144 "$f" > "$f.tmp.$$" 2>/dev/null && cat "$f.tmp.$$" > "$f" 2>/dev/null || true
+    rm -f "$f.tmp.$$" 2>/dev/null || true
   fi
 }
 
@@ -65,7 +66,14 @@ ouc_blacklist_add() {
   python3 - "$state_file" "$addr" <<'PY' 2>/dev/null
 import json, os, sys
 def m64(a):
-    return ":".join(a.split(":")[:4])
+    a = (a or "").strip()
+    if ":" not in a:
+        return a
+    try:
+        import ipaddress
+        return ":".join(ipaddress.ip_address(a).exploded.split(":")[:4])
+    except Exception:
+        return ":".join(a.split(":")[:4])
 p, addr = sys.argv[1], sys.argv[2]
 try:
     with open(p) as f:
@@ -76,7 +84,7 @@ m = m64(addr)
 if m:
     d["blacklist"] = [x for x in d.get("blacklist", []) if x and m64(x) != m] + [m]
     d["blacklist"] = d["blacklist"][-200:]
-tmp = p + ".tmp"
+tmp = f"{p}.tmp.{os.getpid()}"
 with open(tmp, "w") as f:
     json.dump(d, f)
 os.replace(tmp, p)

@@ -8,13 +8,32 @@ ok()   { echo -e "  \e[32m✓\e[0m $*"; }
 warn() { echo -e "  \e[33m!\e[0m $*"; }
 bad()  { echo -e "  \e[31m✗\e[0m $*"; }
 
+if [ -f "$OUC_USER_DATA/guard/alert.txt" ]; then
+  warn "guard alert (see ~/.local/share/opencode-unlimited/guard/alert.txt):"
+  sed 's/^/    /' "$OUC_USER_DATA/guard/alert.txt" 2>/dev/null | head -4
+fi
+LOGF="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/log/opencode.log"
+if [ -f "$LOGF" ]; then
+  LSZ=$(wc -c < "$LOGF" 2>/dev/null || echo 0)
+  warn "opencode.log size: $((LSZ / 1048576)) MB (guard scans tail if it grows >50 MB between ticks)"
+fi
+MTU=$(sudo ip -n "$OUC_NS" link show CloudflareWARP 2>/dev/null | grep -oE "mtu [0-9]+" | awk '{print $2}')
+GV6=$(sudo ip -n "$OUC_NS" -6 addr show dev CloudflareWARP 2>/dev/null | grep -c "inet6 2606:")
+if [ -n "$MTU" ] && [ "$MTU" -lt 1361 ] 2>/dev/null; then
+  warn "tunnel MTU $MTU < 1361: warp-svc may disable IPv6 on the tunnel (PMTU rule); egress check above shows the effective family"
+fi
+[ "${GV6:-0}" = "0" ] && warn "no global IPv6 on isolated tunnel; running IPv4 fallback pinning"
+
 echo ""
 echo "  ============================="
 echo "  Opencode Unlimited - doctor"
 echo "  ============================="
 echo ""
 
-ST_RAW=$(sudo "$OUC_ROOT_BIN" status 2>/dev/null || true)
+if ! sudo -n "$OUC_ROOT_BIN" status >/dev/null 2>&1; then
+  warn "sudo -n ouc-root status failed - zen-guard rotation (sudo -n hop) will silently fail"
+fi
+ST_RAW=$(sudo -n "$OUC_ROOT_BIN" status 2>/dev/null || true)
 get_kv() { printf '%s\n' "$ST_RAW" | awk -F= -v k="$1" '$1==k {print substr($0, index($0,"=")+1)}'; }
 
 NS=$(get_kv netns)
@@ -46,6 +65,9 @@ fi
 
 HOST_V4=$(curl -fsS -m 5 https://api.ipify.org 2>/dev/null || true)
 HOST_V6=$(curl -fsS -m 5 https://api64.ipify.org 2>/dev/null || true)
+if [ -n "$HOST_V4" ] && [ "$HOST_V4" = "$OUC_V6" ]; then
+  warn "host v4 matches ouc egress (v4 fallback may be sharing host exit)"
+fi
 if [ -n "$HOST_V6" ] && [ "$HOST_V6" = "$OUC_V6" ]; then
   warn "host v6 matches ouc v6 (host may have another VPN/WARP active)"
 else
@@ -78,7 +100,7 @@ except Exception as e:
 PY
 fi
 
-if { [ -f "$HOME/.local/bin/xcode" ] && grep -q "zen-lane" "$HOME/.local/bin/xcode" 2>/dev/null; } || { [ -f "$HOME/.local/bin/xcode" ] && grep -q "zen-lane" "$HOME/.local/bin/xcode" 2>/dev/null; }; then
+if { [ -f "$HOME/.local/bin/xcode" ] && grep -q "zen-lane" "$HOME/.local/bin/xcode" 2>/dev/null; } || { [ -f "$HOME/.local/bin/opencode-unlimited" ] && grep -q "zen-lane" "$HOME/.local/bin/opencode-unlimited" 2>/dev/null; }; then
   ok "xcode entry -> zen-lane"
 else
   warn "opencode-unlimited entry does not point at zen-lane"

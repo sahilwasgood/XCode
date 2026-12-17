@@ -48,7 +48,7 @@ if k in ("offset", "last_hop", "hops"):
     except Exception:
         pass
 d[k] = v
-tmp = p + ".tmp"
+tmp = f"{p}.tmp.{os.getpid()}"
 with open(tmp, "w") as f:
     json.dump(d, f)
 os.replace(tmp, p)
@@ -59,7 +59,14 @@ is_burnt() {
   python3 - "$STATE" "$1" <<'PY' 2>/dev/null
 import json, sys
 def m64(a):
-    return ":".join(a.split(":")[:4])
+    a = (a or "").strip()
+    if ":" not in a:
+        return a
+    try:
+        import ipaddress
+        return ":".join(ipaddress.ip_address(a).exploded.split(":")[:4])
+    except Exception:
+        return ":".join(a.split(":")[:4])
 try:
     with open(sys.argv[1]) as f:
         d = json.load(f)
@@ -73,32 +80,49 @@ PY
 if [ ! -f "$STATE" ]; then
   OFF=0
   [ -f "$LOGF" ] && OFF=$(wc -c < "$LOGF" 2>/dev/null || echo 0)
-  printf '{"blacklist":[],"offset":%s,"last_hop":0,"hops":0,"current":""}\n' "$OFF" > "$STATE"
+  INO0=$(stat -c %i "$LOGF" 2>/dev/null || echo 0)
+  printf '{"blacklist":[],"offset":%s,"last_hop":0,"hops":0,"current":"","inode":"%s"}\n' "$OFF" "$INO0" > "$STATE"
 fi
 
 glog "zen-guard up (cooldown ${COOLDOWN}s, isolated netns mode)"
 
 while true; do
-  sleep 20
+  sleep 20 7>&-
   [ -f "$OUC_RUN_DIR/net.env" ] || continue
   [ -f "$LOGF" ] || continue
 
   SIZE=$(wc -c < "$LOGF" 2>/dev/null || echo 0)
   OFF=$(state_get offset)
   OFF=${OFF:-0}
+  INODE=$(stat -c %i "$LOGF" 2>/dev/null || echo "")
+  SINODE=$(state_get inode)
+  if [ -n "$INODE" ] && [ -n "$SINODE" ] && [ "$INODE" != "$SINODE" ]; then
+    OFF=0
+    glog "log inode changed - rescanning from start"
+  fi
+  [ -n "$INODE" ] && state_set inode "$INODE"
   [ "$SIZE" -lt "$OFF" ] && OFF=0
   NEWBYTES=$((SIZE - OFF))
   WALL=0
-  if [ "$NEWBYTES" -gt 0 ] && [ "$NEWBYTES" -lt 50000000 ]; then
-    if tail -c +"$((OFF + 1))" "$LOGF" 2>/dev/null | grep -aq "QuotaExceeded"; then
-      WALL=1
+  if [ "$NEWBYTES" -gt 0 ]; then
+    PAT='QuotaExceeded|FreeUsageLimitError|FreeUsageLimit|rate_limit_exceeded|RateLimitExceeded'
+    if [ "$NEWBYTES" -lt 50000000 ]; then
+      if tail -c +"$((OFF + 1))" "$LOGF" 2>/dev/null | grep -aqE "$PAT"; then
+        WALL=1
+      fi
+    else
+      glog "log grew $NEWBYTES bytes since last tick - scanning last 10MB"
+      if tail -c 10485760 "$LOGF" 2>/dev/null | grep -aqE "$PAT"; then
+        WALL=1
+      fi
     fi
   fi
   state_set offset "$SIZE"
 
   TODAY=$(date -u +%Y%m%d)
-  if [ "$TODAY" != "${LASTDAY:-}" ]; then
-    if [ -n "${LASTDAY:-}" ]; then
+  STORED_DAY=$(state_get day)
+  if [ "$STORED_DAY" != "$TODAY" ]; then
+    if [ -n "$STORED_DAY" ]; then
       python3 - "$STATE" <<'PYEOF' 2>/dev/null || true
 import json, os, sys
 p = sys.argv[1]
@@ -107,13 +131,13 @@ try:
 except Exception: d = {}
 if d.get("blacklist"):
     d["blacklist"] = []
-    tmp = p + ".tmp"
+    tmp = f"{p}.tmp.{os.getpid()}"
     with open(tmp, "w") as f: json.dump(d, f)
     os.replace(tmp, p)
 PYEOF
       glog "new UTC day - blacklist cleared (quota buckets reset daily)"
     fi
-    LASTDAY="$TODAY"
+    state_set day "$TODAY"
   fi
 
   NOW=$(date +%s)
@@ -122,14 +146,14 @@ PYEOF
   AGE=$((NOW - LASTHOP))
 
   if [ "$WALL" = 1 ] && [ "$AGE" -ge "$COOLDOWN" ]; then
-    OLD=$(sudo -n "$OUC_ROOT_BIN" v6 2>/dev/null || true)
+    OLD=$(sudo -n "$OUC_ROOT_BIN" v6 7>&- 2>/dev/null || true)
     glog "wall detected - rotating (was: ${OLD:-unknown})"
     [ -n "$OLD" ] && ouc_blacklist_add "$STATE" "$OLD"
     NEW=""
     TRY=0
     while [ "$TRY" -lt "$MAX_HOP_TRIES" ]; do
       TRY=$((TRY + 1))
-      V=$(sudo -n "$OUC_ROOT_BIN" hop 2>/dev/null || true)
+      V=$(sudo -n "$OUC_ROOT_BIN" hop 7>&- 2>/dev/null || true)
       if [ -z "$V" ]; then
         glog "try $TRY: tunnel repair failed"
         continue
@@ -138,23 +162,55 @@ PYEOF
         glog "try $TRY: cloudflare returned a blacklisted /64 ($V) - retrying"
         continue
       fi
+      if [ -n "$OLD" ] && python3 -c "
+import ipaddress,sys
+def m64(a):
+    a=(a or '').strip()
+    if ':' not in a: return a
+    try: return ':'.join(ipaddress.ip_address(a).exploded.split(':')[:4])
+    except Exception: return ':'.join(a.split(':')[:4])
+sys.exit(0 if m64(sys.argv[1])==m64(sys.argv[2]) else 1)
+" "$V" "$OLD"; then
+        glog "try $TRY: returned same /64 as before ($V) - retrying"
+        continue
+      fi
       NEW="$V"
       break
     done
     if [ -z "$NEW" ]; then
       glog "everything blacklisted - recycling oldest block"
-      V=$(sudo -n "$OUC_ROOT_BIN" hop 2>/dev/null || true)
-      [ -n "$V" ] && NEW="$V"
+      V=$(sudo -n "$OUC_ROOT_BIN" hop 7>&- 2>/dev/null || true)
+      if [ -n "$V" ] && ! is_burnt "$V"; then NEW="$V"; fi
     fi
     if [ -n "$NEW" ]; then
+      NOW=$(date +%s)
       state_set last_hop "$NOW"
       state_set current "$NEW"
+      HN=$(python3 - "$STATE" "$NOW" <<'PYEOF' 2>/dev/null || echo 0
+import json, os, sys
+p, now = sys.argv[1], int(sys.argv[2])
+try:
+    with open(p) as f: d = json.load(f)
+except Exception: d = {}
+hops = [x for x in d.get("hop_times", []) if now - int(x) < 1800] + [now]
+d["hop_times"] = hops[-10:]
+tmp = f"{p}.tmp.{os.getpid()}"
+with open(tmp, "w") as f: json.dump(d, f)
+os.replace(tmp, p)
+print(len(hops))
+PYEOF
+)
+      if [ "${HN:-0}" -ge 3 ] 2>/dev/null; then
+        printf 'BLOATED SESSION SUSPECTED\n%s rotations in 30 min; quota still hitting after rotation.\nAction: open a FRESH xcode session (new chat) and continue there; a long session keeps burning calls even on a fresh IP.\n' "$(date '+%m-%d %H:%M:%S')" > "$STATE_DIR/alert.txt"
+        glog "ALERT: $HN rotations in 30 min - session may be bloated; see guard/alert.txt"
+      fi
       H=$(state_get hops)
       H=${H:-0}
       H=$((H + 1))
       state_set hops "$H"
       glog "rotated #$H: ${OLD:-?} -> $NEW"
     else
+      NOW=$(date +%s)
       state_set last_hop "$NOW"
       glog "rotation failed - keeper will keep tunnel alive, retrying next tick"
     fi

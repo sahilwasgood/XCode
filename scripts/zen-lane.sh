@@ -27,6 +27,14 @@ sudo "$OUC_ROOT_BIN" start >/dev/null 2>&1 || {
   exit 1
 }
 
+# Preflight: never launch into a dead tunnel (Connected status can lie while
+# egress is broken). One automatic hop if the first probe fails.
+V6=$(timeout 25 sudo "$OUC_ROOT_BIN" v6 2>/dev/null || true)
+if [ -z "$V6" ]; then
+  echo "xcode: egress probe failed, rotating tunnel..." >&2
+  timeout 180 sudo "$OUC_ROOT_BIN" hop >/dev/null 2>&1 || true
+fi
+
 GUARD_DIR="$OUC_USER_DATA/guard"
 mkdir -p "$GUARD_DIR"
 if flock -n "$GUARD_DIR/guard.lock" true 2>/dev/null; then
@@ -37,4 +45,9 @@ ENVF=$(mktemp "${TMPDIR:-/tmp}/ouc-env.XXXXXX")
 chmod 0600 "$ENVF"
 env -0 > "$ENVF"
 
-exec sudo "$OUC_ROOT_BIN" enter "$ENVF" "$REAL" "$@"
+trap 'rm -f "$ENVF"' EXIT
+sudo "$OUC_ROOT_BIN" enter "$ENVF" "$REAL" "$@"
+rc=$?
+rm -f "$ENVF"
+trap - EXIT
+exit $rc

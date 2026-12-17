@@ -52,7 +52,18 @@ Just run `xcode`. The namespace is recreated on demand, an isolated `warp-svc` r
 - System `warp-cli`/`warp-svc` are preferred over the `/opt/` extracted copy, so a pre-installed Cloudflare One client is reused.
 - Flock fd inheritance fixed (`exec 7>&-` in keeper/warp-svc launchers): upstream could hang `stop` forever because daemons inherited the ctl lock fd.
 - IPv6 underlay added (ULA `/64` + NAT66 + forwarding save/restore) with dynamic AAAA/A edge pinning; upstream's v6-disabled veth meant the tunnel often got no IPv6 address at all.
-- Blacklist decays daily; `doctor` accepts the `xcode` entry point.
+- Blacklist decays daily (persisted UTC day in guard state); `doctor` accepts the `xcode` entry point.
+- Fail-closed leakguard rebuilds (DROP installed first, then head-inserted ACCEPTs) and bounded locks/timeouts everywhere — upstream could hang `stop` forever via inherited flock fds.
+- Guard: inode-aware log offsets, tail-scan on >50 MB bursts, broader limit-error patterns, same-`/64` rejection after hops, `last_hop` stamped after rotation completes.
+- Keeper egress watchdog and lane preflight hop; launcher env file is unlinked immediately after read and cleaned up on every exit path.
+
+## Automation (all automatic, no manual babysitting)
+
+- **Quota rotation:** `zen-guard` tails the OpenCode log for `QuotaExceeded` / `FreeUsageLimitError` / rate-limit errors and hops automatically (75 s cooldown). Fast path first: disconnect/reconnect usually allocates a fresh egress `/64` in seconds; full WARP re-registration only if that does not change the block. Manual `xcode-hop` remains available anytime.
+- **Bloated-session detection:** 3+ rotations within 30 minutes while quota keeps hitting writes `~/.local/share/opencode-unlimited/guard/alert.txt` and logs a loud warning — that pattern means the *session* is the problem, not the IP; start a fresh `xcode` session instead of burning blocks.
+- **Dead-tunnel watchdog:** the keeper probes real egress (`1.1.1.1/cdn-cgi/trace`) every cycle; two failures force re-registration even if `warp-cli status` still says Connected. `zen-lane` also probes egress before launch and auto-hops once instead of exec'ing into a dead namespace.
+- **Log handling:** inode-aware offsets (rename rotation safe) and tail-scan when the log grows >50 MB between ticks instead of silently skipping the span.
+- **Doctor** reports guard rotations/blacklist, log size, tunnel MTU vs the 1361-byte IPv6 threshold, sudoers health for the guard, and any guard alert.
 
 ## Environment variables
 
