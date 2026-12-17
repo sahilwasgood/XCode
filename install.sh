@@ -286,6 +286,7 @@ sudo install -m 755 "$SRC/scripts/warp-keeper.sh" "$LIBEXEC/warp-keeper.sh"
 sudo install -m 755 "$SRC/scripts/ouc-root.sh" "$ROOT_BIN"
 sudo chown -R root:root "$LIBEXEC" "$ROOT_BIN"
 
+ln -sf "$DEST/scripts/xcode-send.sh" "$HOME/.local/bin/xcode-send"
 ln -sf "$DEST/scripts/zen-hop.sh" "$HOME/.local/bin/xcode-hop"
 ln -sf "$DEST/scripts/doctor.sh"  "$HOME/.local/bin/xcode-doctor"
 ln -sf "$DEST/scripts/ouc-ctl.sh" "$HOME/.local/bin/xcode-ctl"

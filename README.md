@@ -31,6 +31,7 @@ cd XCode
 | `xcode-doctor` | Verifies namespace, isolated `warp-svc`, leakguard, WARP egress (v6 preferred), `zen-guard`, and that host networking is untouched |
 | `xcode-hop` | Blacklists the current `/64` (decays daily) and forces WARP re-registration for a fresh `/64` |
 | `xcode-ctl <cmd>` | `start` / `stop` / `restart` / `status` for the lane |
+| `xcode-send [-f file \| text]` | Send your own text into the running `xcode` tmux pane (also used automatically after rotation) |
 
 `opencode-unlimited`, `opencode-unlimited-doctor`, `opencode-unlimited-hop`, and `opencode-unlimited-ctl` are kept as aliases.
 
@@ -68,6 +69,10 @@ Just run `xcode`. The namespace is recreated on demand, an isolated `warp-svc` r
 ## Automatic prompt resend
 
 `xcode` runs inside a dedicated tmux session named `xcode` (skip with `XCODE_NO_TMUX=1`, or automatically when there is no TTY). After a successful rotation, `zen-guard` runs `xcode-resume.sh`: it reads the last user prompt for that working directory from the OpenCode session DB (`opencode.db`, read-only) and sends it into the tmux pane followed by Enter. If no prompt text is found it sends `continue the previous task`. The same helper is runnable by hand as `xcode-resume`. Set `XCODE_TMUX_SESSION` to use a different tmux session name.
+
+## Branding
+
+The tmux window is named `XCode`, the pane title is set, and a splash banner (`XCode` / `Made by @sahilwasgood`) shows in the pane before the CLI starts. The upstream binary still calls itself OpenCode internally (its config paths, env vars, and session DB keep those names — renaming them would break existing sessions), so XCode branding is applied at the wrapper layer: command names, tmux titles, splash, doctor output, and docs.
 
 ## Environment variables
 

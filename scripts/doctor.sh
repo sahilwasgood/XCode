@@ -26,7 +26,7 @@ fi
 
 echo ""
 echo "  ============================="
-echo "  Opencode Unlimited - doctor"
+echo "  XCode - doctor"
 echo "  ============================="
 echo ""
 

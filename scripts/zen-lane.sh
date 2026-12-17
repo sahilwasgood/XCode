@@ -29,7 +29,7 @@ if [ -z "${TMUX:-}" ] && [ "${XCODE_NO_TMUX:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ] 
   if tmux has-session -t xcode 2>/dev/null; then
     exec tmux attach-session -t xcode
   fi
-  exec tmux new-session -s xcode -- env OUC_REAL_BIN="$REAL" bash "$SCRIPT_DIR/zen-lane.sh" "$@"
+  exec tmux new-session -s xcode -n XCode -- env OUC_REAL_BIN="$REAL" bash "$SCRIPT_DIR/zen-lane.sh" "$@"
 fi
 
 sudo "$OUC_ROOT_BIN" start >/dev/null 2>&1 || {
@@ -62,6 +62,11 @@ ENVF=$(mktemp "${TMPDIR:-/tmp}/ouc-env.XXXXXX")
 chmod 0600 "$ENVF"
 env -0 > "$ENVF"
 
+if [ -n "${TMUX:-}" ]; then
+  printf '\033]2;XCode \u2014 Made by @sahilwasgood\007'
+  printf '\n  XCode\n  Made by @sahilwasgood\n\n'
+  sleep 1
+fi
 trap 'rm -f "$ENVF"' EXIT
 sudo "$OUC_ROOT_BIN" enter "$ENVF" "$REAL" "$@"
 rc=$?
