@@ -48,9 +48,13 @@ OUC_V6=$(get_kv ouc_v6)
 [ "$KEEP" = up ] && ok "keeper daemon"          || bad "keeper down - run opencode-unlimited-ctl start"
 [ "$LG" = up ]   && ok "kill-switch inside $OUC_NS" || bad "kill-switch missing inside $OUC_NS"
 
-echo "$WST" | grep -q Connected \
-  && ok "warp tunnel: connected" \
-  || bad "warp tunnel: ${WST:-unknown}"
+if echo "$WST" | grep -q Connected; then
+  ok "warp tunnel: connected"
+elif [ -n "$OUC_V6" ]; then
+  warn "warp tunnel status '${WST:-unknown}' but egress works ($OUC_V6) - PMTU checks lagging, traffic is flowing"
+else
+  bad "warp tunnel: ${WST:-unknown}"
+fi
 
 if [ -n "$OUC_V6" ]; then
   FIRST=$(echo "$OUC_V6" | cut -d: -f1-4)

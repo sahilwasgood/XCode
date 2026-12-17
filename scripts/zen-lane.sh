@@ -43,6 +43,7 @@ sudo "$OUC_ROOT_BIN" start >/dev/null 2>&1 || {
 # a few cycles to finish instead of refusing the launch immediately.
 for _try in 1 2 3 4 5 6 7 8 9 10 11 12; do
   sudo "$OUC_ROOT_BIN" status 2>/dev/null | grep -q "warp_status=Status update: Connected" && break
+  [ -n "$(timeout 15 sudo "$OUC_ROOT_BIN" v6 2>/dev/null || true)" ] && break
   sleep 5
 done
 
@@ -56,6 +57,11 @@ GUARD_DIR="$OUC_USER_DATA/guard"
 mkdir -p "$GUARD_DIR"
 if flock -n "$GUARD_DIR/guard.lock" true 2>/dev/null; then
   setsid bash "$SCRIPT_DIR/zen-guard.sh" </dev/null >/dev/null 2>&1 &
+fi
+# Session Keeper bridge: expose the in-namespace opencode server on the host
+# veth so the keeper can nudge xcode-lane sessions. Self-singleton via flock.
+if [ -f "$SCRIPT_DIR/xcode-bridge.py" ]; then
+  setsid python3 "$SCRIPT_DIR/xcode-bridge.py" </dev/null >/dev/null 2>&1 &
 fi
 
 ENVF=$(mktemp "${TMPDIR:-/tmp}/ouc-env.XXXXXX")

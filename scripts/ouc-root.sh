@@ -168,6 +168,10 @@ ouc_ensure_warp_up() {
       sleep 2
       ouc_wo status | head -n1 | grep -q Connected && exit 0
     done
+    # Status can stuck at Connecting (PMTU connectivity checks) while the
+    # tunnel already passes traffic. Trust a working egress probe over the
+    # status string.
+    [ -n "$(ouc_cmd_v6 2>/dev/null || true)" ] && exit 0
     exit 1
   ) 9>"$OUC_RUN_DIR/warp.lock"
 }
@@ -354,7 +358,13 @@ ouc_cmd_enter() {
   local envfile="$1" real_bin="$2"
   shift 2
   ip netns list 2>/dev/null | grep -qw "^$OUC_NS" || ouc_cmd_start || return 1
-  ouc_wo status | head -n1 | grep -q Connected || { echo "xcode: warp not connected, refusing to launch into dead lane" >&2; return 1; }
+  if ! ouc_wo status | head -n1 | grep -q Connected; then
+    if [ -z "$(ouc_cmd_v6 2>/dev/null || true)" ]; then
+      echo "xcode: warp not connected and no egress, refusing to launch into dead lane" >&2
+      return 1
+    fi
+    echo "xcode: warp status stuck but egress works - launching" >&2
+  fi
   ouc_fw_ns_check "$OUC_NS" || { echo "xcode: leakguard incomplete, refusing to launch" >&2; return 1; }
   local uid="${SUDO_UID:-$(id -u)}" gid="${SUDO_GID:-$(id -g)}" uname="${SUDO_USER:-$(id -un)}"
   mkdir -p "$OUC_RUN_DIR/mnt"
