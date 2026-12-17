@@ -93,4 +93,6 @@ sudo "$OUC_ROOT_BIN" enter "$ENVF" "$REAL" "$@"
 rc=$?
 rm -f "$ENVF"
 trap - EXIT
+# Release the shared DB if the lane server outlives the TUI.
+python3 "$SCRIPT_DIR/xcode-db-exclusive.py" "${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db" >/dev/null 2>&1 || true
 exit $rc
