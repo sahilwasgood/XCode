@@ -22,6 +22,16 @@ fi
 
 [ "${OUC_DIRECT:-0}" = 1 ] && exec "$REAL" "$@"
 
+# Run inside a dedicated tmux session so zen-guard can auto-resend the last
+# prompt after a rotation (tmux send-keys). Skipped inside tmux already,
+# without a tty, or when XCODE_NO_TMUX=1.
+if [ -z "${TMUX:-}" ] && [ "${XCODE_NO_TMUX:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ] && command -v tmux >/dev/null 2>&1; then
+  if tmux has-session -t xcode 2>/dev/null; then
+    exec tmux attach-session -t xcode
+  fi
+  exec tmux new-session -s xcode -- env OUC_REAL_BIN="$REAL" bash "$SCRIPT_DIR/zen-lane.sh" "$@"
+fi
+
 sudo "$OUC_ROOT_BIN" start >/dev/null 2>&1 || {
   echo "failed to start isolated warp lane" >&2
   exit 1

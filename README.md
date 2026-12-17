@@ -65,6 +65,10 @@ Just run `xcode`. The namespace is recreated on demand, an isolated `warp-svc` r
 - **Log handling:** inode-aware offsets (rename rotation safe) and tail-scan when the log grows >50 MB between ticks instead of silently skipping the span.
 - **Doctor** reports guard rotations/blacklist, log size, tunnel MTU vs the 1361-byte IPv6 threshold, sudoers health for the guard, and any guard alert.
 
+## Automatic prompt resend
+
+`xcode` runs inside a dedicated tmux session named `xcode` (skip with `XCODE_NO_TMUX=1`, or automatically when there is no TTY). After a successful rotation, `zen-guard` runs `xcode-resume.sh`: it reads the last user prompt for that working directory from the OpenCode session DB (`opencode.db`, read-only) and sends it into the tmux pane followed by Enter. If no prompt text is found it sends `continue the previous task`. The same helper is runnable by hand as `xcode-resume`. Set `XCODE_TMUX_SESSION` to use a different tmux session name.
+
 ## Environment variables
 
 | Variable | Default |
@@ -72,6 +76,8 @@ Just run `xcode`. The namespace is recreated on demand, an isolated `warp-svc` r
 | `OUC_DIRECT=1` | bypass namespace, run `opencode2` directly |
 | `OUC_REAL_BIN` | detected `opencode2` path (set by the `xcode` shim) |
 | `OUC_WARP_BIN` / `OUC_WARP_SVC` | auto-detected |
+| `XCODE_NO_TMUX` | `1` disables the tmux wrapper (no auto-resend) |
+| `XCODE_TMUX_SESSION` | tmux session name for auto-resend (default `xcode`) |
 
 ## Uninstall
 

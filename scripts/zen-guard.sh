@@ -209,6 +209,9 @@ PYEOF
       H=$((H + 1))
       state_set hops "$H"
       glog "rotated #$H: ${OLD:-?} -> $NEW"
+      if [ -x "$SCRIPT_DIR/xcode-resume.sh" ]; then
+        ( sleep 5; bash "$SCRIPT_DIR/xcode-resume.sh" >> "$GUARD_LOG" 2>&1 ) &
+      fi
     else
       NOW=$(date +%s)
       state_set last_hop "$NOW"
