@@ -29,6 +29,13 @@ sudo "$OUC_ROOT_BIN" start >/dev/null 2>&1 || {
 
 # Preflight: never launch into a dead tunnel (Connected status can lie while
 # egress is broken). One automatic hop if the first probe fails.
+# Tunnel may still be Connecting right after a hop/rotation: give the keeper
+# a few cycles to finish instead of refusing the launch immediately.
+for _try in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  sudo "$OUC_ROOT_BIN" status 2>/dev/null | grep -q "warp_status=Status update: Connected" && break
+  sleep 5
+done
+
 V6=$(timeout 25 sudo "$OUC_ROOT_BIN" v6 2>/dev/null || true)
 if [ -z "$V6" ]; then
   echo "xcode: egress probe failed, rotating tunnel..." >&2

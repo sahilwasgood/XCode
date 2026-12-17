@@ -201,7 +201,7 @@ print(len(hops))
 PYEOF
 )
       if [ "${HN:-0}" -ge 3 ] 2>/dev/null; then
-        printf 'BLOATED SESSION SUSPECTED\n%s rotations in 30 min; quota still hitting after rotation.\nAction: open a FRESH xcode session (new chat) and continue there; a long session keeps burning calls even on a fresh IP.\n' "$(date '+%m-%d %H:%M:%S')" > "$STATE_DIR/alert.txt"
+        printf 'BLOATED SESSION SUSPECTED\n%s: %s rotations in 30 min; quota still hitting after rotation.\nAction: open a FRESH xcode session (new chat) and continue there; a long session keeps burning calls even on a fresh IP.\n' "$(date '+%m-%d %H:%M:%S')" "$HN" > "$STATE_DIR/alert.txt"
         glog "ALERT: $HN rotations in 30 min - session may be bloated; see guard/alert.txt"
       fi
       H=$(state_get hops)
