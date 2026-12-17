@@ -4,6 +4,11 @@ set -u
 SCRIPT_DIR=$(cd "$(dirname "$(readlink -f "$0")")" 2>/dev/null && pwd)
 . "$SCRIPT_DIR/ouc-common.sh"
 
+if ouc_in_target_ns; then
+  echo "xcode: already inside isolated netns '$OUC_NS'; refusing nested lane launch" >&2
+  exit 1
+fi
+
 REAL="${OUC_REAL_BIN:-$HOME/.opencode/bin/opencode}"
 SELF=$(readlink -f "$0" 2>/dev/null || echo "$0")
 SHIM_PATH=$(readlink -f "$HOME/.local/bin/opencode" 2>/dev/null || true)
@@ -43,37 +48,40 @@ sudo "$OUC_ROOT_BIN" start >/dev/null 2>&1 || {
 # a few cycles to finish instead of refusing the launch immediately.
 for _try in 1 2 3 4 5 6 7 8 9 10 11 12; do
   sudo "$OUC_ROOT_BIN" status 2>/dev/null | grep -q "warp_status=Status update: Connected" && break
-  [ -n "$(timeout 15 sudo "$OUC_ROOT_BIN" v6 2>/dev/null || true)" ] && break
+  [ -n "$(timeout 25 sudo "$OUC_ROOT_BIN" v6 2>/dev/null || true)" ] && break
   sleep 5
 done
 
 V6=$(timeout 25 sudo "$OUC_ROOT_BIN" v6 2>/dev/null || true)
 if [ -z "$V6" ]; then
   echo "xcode: egress probe failed, rotating tunnel..." >&2
-  timeout 180 sudo "$OUC_ROOT_BIN" hop >/dev/null 2>&1 || true
+  timeout 180 sudo "$OUC_ROOT_BIN" hop >/dev/null 2>&1 || echo "xcode: tunnel rotation failed" >&2
+  V6=$(timeout 25 sudo "$OUC_ROOT_BIN" v6 2>/dev/null || true)
+  if [ -z "$V6" ]; then
+    echo "xcode: still no egress in isolated lane; refusing to launch" >&2
+    exit 1
+  fi
 fi
 
 GUARD_DIR="$OUC_USER_DATA/guard"
 mkdir -p "$GUARD_DIR"
-if flock -n "$GUARD_DIR/guard.lock" true 2>/dev/null; then
-  setsid bash "$SCRIPT_DIR/zen-guard.sh" </dev/null >/dev/null 2>&1 &
-fi
+setsid bash "$SCRIPT_DIR/zen-guard.sh" </dev/null >/dev/null 2>&1 &
 # Session Keeper bridge: expose the in-namespace opencode server on the host
 # veth so the keeper can nudge xcode-lane sessions. Self-singleton via flock.
 if [ -f "$SCRIPT_DIR/xcode-bridge.py" ]; then
   setsid python3 "$SCRIPT_DIR/xcode-bridge.py" </dev/null >/dev/null 2>&1 &
 fi
 
-ENVF=$(mktemp "${TMPDIR:-/tmp}/ouc-env.XXXXXX")
-chmod 0600 "$ENVF"
-env -0 > "$ENVF"
+ENVF=$(mktemp "${TMPDIR:-/tmp}/ouc-env.XXXXXX") || { echo "xcode: mktemp failed" >&2; exit 1; }
+trap 'rm -f "$ENVF"' EXIT
+chmod 0600 "$ENVF" || exit 1
+env -0 > "$ENVF" || exit 1
 
 if [ -n "${TMUX:-}" ]; then
   printf '\033]2;XCode \u2014 Made by @sahilwasgood\007'
   printf '\n  XCode\n  Made by @sahilwasgood\n\n'
   sleep 1
 fi
-trap 'rm -f "$ENVF"' EXIT
 sudo "$OUC_ROOT_BIN" enter "$ENVF" "$REAL" "$@"
 rc=$?
 rm -f "$ENVF"

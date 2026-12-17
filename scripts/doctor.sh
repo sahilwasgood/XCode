@@ -20,7 +20,7 @@ fi
 MTU=$(sudo ip -n "$OUC_NS" link show CloudflareWARP 2>/dev/null | grep -oE "mtu [0-9]+" | awk '{print $2}')
 GV6=$(sudo ip -n "$OUC_NS" -6 addr show dev CloudflareWARP 2>/dev/null | grep -c "inet6 2606:")
 if [ -n "$MTU" ] && [ "$MTU" -lt 1361 ] 2>/dev/null; then
-  warn "tunnel MTU $MTU < 1361: warp-svc may disable IPv6 on the tunnel (PMTU rule); egress check above shows the effective family"
+  warn "tunnel MTU $MTU < 1361: warp-svc may disable IPv6 on the tunnel (PMTU rule); egress check below shows the effective family"
 fi
 [ "${GV6:-0}" = "0" ] && warn "no global IPv6 on isolated tunnel; running IPv4 fallback pinning"
 
@@ -105,7 +105,7 @@ PY
 fi
 
 if { [ -f "$HOME/.local/bin/xcode" ] && grep -q "zen-lane" "$HOME/.local/bin/xcode" 2>/dev/null; } || { [ -f "$HOME/.local/bin/opencode-unlimited" ] && grep -q "zen-lane" "$HOME/.local/bin/opencode-unlimited" 2>/dev/null; }; then
-  ok "xcode entry -> zen-lane"
+  ok "xcode/opencode-unlimited entry -> zen-lane"
 else
   warn "opencode-unlimited entry does not point at zen-lane"
 fi

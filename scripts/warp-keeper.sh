@@ -23,17 +23,17 @@ probe_ok() {
 }
 
 ensure_connected() {
-  ouc_wo status | head -n1 | grep -q Connected && return 0
+  probe_ok && return 0
   ouc_w connect
   sleep 4
-  ouc_wo status | head -n1 | grep -q Connected && return 0
+  probe_ok && return 0
   ouc_w disconnect
   ouc_w registration delete
   ouc_w registration new || return 1
   ouc_w mode warp
   ouc_w connect
   sleep 5
-  ouc_wo status | head -n1 | grep -q Connected
+  probe_ok
 }
 
 for _ in 1 2 3 4 5 6; do
@@ -50,12 +50,15 @@ while true; do
   ) 9>"$OUC_RUN_DIR/warp.lock"; then
     :
   fi
-  if ouc_wo status | head -n1 | grep -q Connected; then
-    if probe_ok; then PROBE_FAIL=0; else PROBE_FAIL=$((PROBE_FAIL + 1)); fi
+  if probe_ok; then
+    PROBE_FAIL=0
+  else
+    PROBE_FAIL=$((PROBE_FAIL + 1))
     if [ "$PROBE_FAIL" -ge 2 ]; then
       echo "$(date '+%m-%d %H:%M:%S') egress probe failed x$PROBE_FAIL - forcing re-register" >> "$OUC_LOG_DIR/keeper.log"
       (
         flock -w 60 9 || exit 0
+        probe_ok && exit 0
         ouc_w disconnect
         ouc_w registration delete
         ouc_w registration new || true

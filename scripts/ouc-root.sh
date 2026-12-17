@@ -50,6 +50,10 @@ ouc_lock_alive() {
 }
 
 ouc_netns_up() {
+  if ouc_in_target_ns; then
+    echo "ouc-root: refusing to reconfigure netns '$OUC_NS' from inside it" >&2
+    return 1
+  fi
   if ip netns list 2>/dev/null | grep -qw "^$OUC_NS" && ip link show "$OUC_VETH_H" >/dev/null 2>&1 && [ -f "$OUC_RUN_DIR/net.env" ]; then
     . "$OUC_RUN_DIR/net.env"
     if [ -n "${OUC6_PFX:-}" ]; then
@@ -107,8 +111,7 @@ ouc_start_warp_svc() {
   local svc
   svc=$(ouc_warp_svc_bin) || { echo "warp-svc not found" >&2; return 1; }
   if [ -f "$OUC_RUN_DIR/warp-svc.pid" ]; then
-    kill -TERM "$(cat "$OUC_RUN_DIR/warp-svc.pid" 2>/dev/null)" 2>/dev/null || true
-    sleep 1
+    ouc_kill_pidfile "$OUC_RUN_DIR/warp-svc.pid" "warp-svc"
   fi
   rm -f "$OUC_WARP_RUN/warp_service"
   mkdir -p "$OUC_RUN_DIR/warp-ovl/u" "$OUC_RUN_DIR/warp-ovl/w"
@@ -155,28 +158,39 @@ ouc_start_keeper() {
   return 1
 }
 
+ouc_egress_ok() {
+  [ -n "$(ouc_cmd_v6 2>/dev/null || true)" ]
+}
+
 ouc_ensure_warp_up() {
-  ouc_wo status | head -n1 | grep -q Connected && return 0
+  ouc_egress_ok && return 0
   (
     flock -w 45 9 || exit 1
-    ouc_wo status | head -n1 | grep -q Connected && exit 0
+    ouc_egress_ok && exit 0
     ouc_w registration new || true
     ouc_w mode warp
     ouc_w connect
     local i
     for i in $(seq 1 8); do
       sleep 2
-      ouc_wo status | head -n1 | grep -q Connected && exit 0
+      ouc_wo status | head -n1 | grep -q Connected && break
     done
-    # Status can stuck at Connecting (PMTU connectivity checks) while the
+    # Status can stick at Connecting (PMTU connectivity checks) while the
     # tunnel already passes traffic. Trust a working egress probe over the
-    # status string.
-    [ -n "$(ouc_cmd_v6 2>/dev/null || true)" ] && exit 0
+    # status string, and never re-register before proving egress is dead.
+    for i in 1 2 3; do
+      ouc_egress_ok && exit 0
+      sleep 2
+    done
     exit 1
   ) 9>"$OUC_RUN_DIR/warp.lock"
 }
 
 ouc_cmd_start() {
+  if ouc_in_target_ns; then
+    echo "ouc-root: refusing 'start' from inside netns '$OUC_NS' (would kill this session)" >&2
+    return 1
+  fi
   mkdir -p "$OUC_RUN_DIR/mnt" "$OUC_WARP_RUN" "$OUC_WARP_STATE" "$OUC_LOG_DIR/warp"
   chmod 0755 "$OUC_RUN_DIR" "$OUC_RUN_DIR/mnt"
   exec 7>"$OUC_RUN_DIR/ctl.lock"
@@ -186,7 +200,7 @@ ouc_cmd_start() {
     && ouc_lock_alive "$OUC_RUN_DIR/warp-svc.lock" \
     && ouc_lock_alive "$OUC_RUN_DIR/keeper.run.lock" \
     && [ -S "$OUC_WARP_RUN/warp_service" ] \
-    && ouc_wo status | head -n1 | grep -q Connected; then
+    && ouc_egress_ok; then
     return 0
   fi
 
@@ -201,8 +215,9 @@ ouc_kill_pidfile() {
   [ -f "$pf" ] || return 0
   p=$(cat "$pf" 2>/dev/null || true)
   [ -n "$p" ] || return 0
+  case "$p" in *[!0-9]*) return 0 ;; esac
   # verify the pid still belongs to our unit before signalling (finding 13)
-  if [ -r "/proc/$p/cmdline" ] && ! grep -qa "$expect" "/proc/$p/cmdline" 2>/dev/null; then
+  if [ ! -r "/proc/$p/cmdline" ] || ! grep -qa "$expect" "/proc/$p/cmdline" 2>/dev/null; then
     return 0
   fi
   kill -TERM -- "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null || true
@@ -215,6 +230,10 @@ ouc_kill_pidfile() {
 }
 
 ouc_cmd_stop() {
+  if ouc_in_target_ns; then
+    echo "ouc-root: refusing 'stop' from inside netns '$OUC_NS' (would kill this session)" >&2
+    return 1
+  fi
   mkdir -p "$OUC_RUN_DIR"
   exec 7>"$OUC_RUN_DIR/ctl.lock"
   flock -w 180 7 || return 1
@@ -284,12 +303,11 @@ os.execvp("bash", ["bash", "-c", "curl -6 -fsS -m 8 https://api64.ipify.org || c
 PY
 }
 
-ouc_same64() {
-  local a="${1%%:*:*:*:*}" b="${2%%:*:*:*:*}"
-  [ "$a" = "$b" ]
-}
-
 ouc_cmd_hop() {
+  if ouc_in_target_ns; then
+    echo "ouc-root: refusing 'hop' from inside netns '$OUC_NS'" >&2
+    return 1
+  fi
   ouc_cmd_start || return 1
   local old_v6="" new_v6=""
   old_v6=$(ouc_cmd_v6 2>/dev/null || true)
@@ -297,16 +315,14 @@ ouc_cmd_hop() {
   # (verified live) without registration churn. Fall through to full
   # re-register only if the /64 did not change or reconnect failed.
   new_v6=$(
-    flock 9
+    flock -w 60 9 || exit 1
     ouc_w disconnect
     ouc_w connect
-    local v=""
+    local i v=""
     for i in $(seq 1 8); do
       sleep 2
-      if ouc_wo status | head -n1 | grep -q Connected; then
-        v=$(ouc_cmd_v6 2>/dev/null || true)
-        [ -n "$v" ] && { printf '%s\n' "$v"; exit 0; }
-      fi
+      v=$(ouc_cmd_v6 2>/dev/null || true)
+      [ -n "$v" ] && { printf '%s\n' "$v"; exit 0; }
     done
     exit 1
   ) 9>"$OUC_RUN_DIR/warp.lock"
@@ -317,7 +333,7 @@ ouc_cmd_hop() {
     printf '%s\n' "$new_v6"; return 0
   fi
   new_v6=$(
-    flock 9
+    flock -w 60 9 || exit 1
     ouc_w disconnect
     ouc_w registration delete
     local ok=0 i
@@ -325,16 +341,14 @@ ouc_cmd_hop() {
       ouc_w registration new && { ok=1; break; }
       sleep 6
     done
+    [ "$ok" = 1 ] || exit 1
     ouc_w mode warp
     ouc_w connect
-    [ "$ok" = 1 ] || exit 1
     local v=""
     for i in $(seq 1 12); do
       sleep 3
-      if ouc_wo status | head -n1 | grep -q Connected; then
-        v=$(ouc_cmd_v6 2>/dev/null || true)
-        [ -n "$v" ] && { printf '%s\n' "$v"; exit 0; }
-      fi
+      v=$(ouc_cmd_v6 2>/dev/null || true)
+      [ -n "$v" ] && { printf '%s\n' "$v"; exit 0; }
     done
     exit 1
   ) 9>"$OUC_RUN_DIR/warp.lock"
@@ -354,15 +368,21 @@ ouc_cmd_status() {
 }
 
 ouc_cmd_enter() {
+  if ouc_in_target_ns; then
+    echo "xcode: already inside isolated netns '$OUC_NS'; refusing nested launch" >&2
+    return 1
+  fi
   [ "$#" -ge 2 ] || return 1
   local envfile="$1" real_bin="$2"
   shift 2
   ip netns list 2>/dev/null | grep -qw "^$OUC_NS" || ouc_cmd_start || return 1
+  local v6
+  v6=$(ouc_cmd_v6 2>/dev/null || true)
+  if [ -z "$v6" ]; then
+    echo "xcode: no egress in isolated lane, refusing to launch" >&2
+    return 1
+  fi
   if ! ouc_wo status | head -n1 | grep -q Connected; then
-    if [ -z "$(ouc_cmd_v6 2>/dev/null || true)" ]; then
-      echo "xcode: warp not connected and no egress, refusing to launch into dead lane" >&2
-      return 1
-    fi
     echo "xcode: warp status stuck but egress works - launching" >&2
   fi
   ouc_fw_ns_check "$OUC_NS" || { echo "xcode: leakguard incomplete, refusing to launch" >&2; return 1; }

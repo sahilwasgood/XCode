@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$HOME/.local/bin:$HOME/.opencode/bin:$PATH"
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$HOME/.local/bin:$HOME/.opencode/bin:${PATH:-}"
 
 OUC_BRAND="opencode-unlimited"
 OUC_NS="ouc"
@@ -49,21 +49,45 @@ ouc_wo() {
   STATE_DIRECTORY="$OUC_WARP_STATE" RUNTIME_DIRECTORY="$OUC_WARP_RUN" timeout 15 "$wb" "$@" 2>/dev/null
 }
 
+ouc_in_target_ns() {
+  [ "$(ip netns identify "$$" 2>/dev/null || true)" = "$OUC_NS" ]
+}
+
+ouc_same64() {
+  python3 - "$1" "$2" <<'PY'
+import ipaddress, sys
+def m64(a):
+    a = (a or "").strip()
+    if ":" not in a:
+        return a
+    try:
+        return ":".join(ipaddress.ip_address(a).exploded.split(":")[:4])
+    except Exception:
+        return ":".join(a.split(":")[:4])
+a, b = m64(sys.argv[1]), m64(sys.argv[2])
+raise SystemExit(0 if a and a == b else 1)
+PY
+}
+
 ouc_trim_log() {
-  local f="$1" max="${2:-1048576}" sz
+  local f="$1" max="${2:-1048576}" sz tmp
   [ -f "$f" ] || return 0
   sz=$(wc -c < "$f" 2>/dev/null || echo 0)
-  if [ "$sz" -gt "$max" ]; then
-    tail -c 262144 "$f" > "$f.tmp.$$" 2>/dev/null && cat "$f.tmp.$$" > "$f" 2>/dev/null || true
-    rm -f "$f.tmp.$$" 2>/dev/null || true
+  [ "${sz:-0}" -gt "$max" ] || return 0
+  tmp=$(mktemp "${f}.tmp.XXXXXX" 2>/dev/null) || return 0
+  if tail -c 262144 "$f" > "$tmp" 2>/dev/null; then
+    cat "$tmp" > "$f" 2>/dev/null || true
   fi
+  rm -f "$tmp" 2>/dev/null || true
 }
 
 ouc_blacklist_add() {
   local state_file="$1" addr="$2"
   [ -n "$addr" ] || return 0
   mkdir -p "$(dirname "$state_file")"
-  python3 - "$state_file" "$addr" <<'PY' 2>/dev/null
+  (
+    flock 8
+    python3 - "$state_file" "$addr" <<'PY' 2>/dev/null
 import json, os, sys
 def m64(a):
     a = (a or "").strip()
@@ -89,4 +113,5 @@ with open(tmp, "w") as f:
     json.dump(d, f)
 os.replace(tmp, p)
 PY
+  ) 8>"$state_file.lock"
 }

@@ -8,7 +8,7 @@ Session Keeper's api_base() prefers this state file while it is fresh
 opencode server is listening in the namespace the state file is removed and
 the keeper falls back to its normal (env) endpoint, untouched.
 """
-import fcntl, json, os, re, subprocess, sys, time
+import fcntl, json, os, re, signal, subprocess, sys, time
 
 RUN_DIR = "/run/opencode-unlimited"
 STATE = os.path.expanduser("~/.local/share/opencode-unlimited/keeper-bridge.json")
@@ -19,6 +19,7 @@ FWD_SCRIPT = os.path.join(SCRIPT_DIR, "xcode-forward.py")
 
 os.makedirs(os.path.dirname(LOCK), exist_ok=True)
 lock_fd = os.open(LOCK, os.O_CREAT | os.O_RDWR)
+os.set_inheritable(lock_fd, False)
 try:
     fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except OSError:
@@ -83,36 +84,70 @@ def clear_state():
 
 
 fwd = None
+fwd_target = None
 misses = 0
-while True:
-    time.sleep(5)
-    if not netns_exists():
-        if fwd:
-            fwd.terminate(); fwd = None
-        clear_state()
-        misses += 1
-        if misses > 6:
-            break
-        continue
-    misses = 0
-    ns_ip = read_ns_ip()
-    port = find_server_port() if ns_ip else None
-    if port and ns_ip:
-        if fwd is None or fwd.poll() is not None or getattr(write_state, "_port", None) != port:
-            if fwd:
-                fwd.terminate()
-            fwd = subprocess.Popen(
-                ["sudo", "-n", "ip", "netns", "exec", "ouc", "python3", FWD_SCRIPT, ns_ip, str(port), str(FWD_PORT)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-            write_state._port = port
-        write_state(ns_ip, port)
-    else:
-        if fwd:
-            fwd.terminate(); fwd = None
-            write_state._port = None
-        clear_state()
 
-if fwd:
-    fwd.terminate()
-clear_state()
+
+def stop_fwd():
+    global fwd
+    if fwd is None:
+        return
+    proc, fwd = fwd, None
+    try:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=3)
+    except Exception:
+        pass
+
+
+def shutdown(signum, frame):
+    raise SystemExit(0)
+
+
+signal.signal(signal.SIGTERM, shutdown)
+signal.signal(signal.SIGINT, shutdown)
+
+try:
+    while True:
+        time.sleep(5)
+        if not netns_exists():
+            stop_fwd()
+            fwd_target = None
+            clear_state()
+            misses += 1
+            if misses > 6:
+                break
+            continue
+        misses = 0
+        ns_ip = read_ns_ip()
+        port = find_server_port() if ns_ip else None
+        if port and ns_ip:
+            target = (ns_ip, port)
+            if fwd is None or fwd.poll() is not None or fwd_target != target:
+                stop_fwd()
+                try:
+                    fwd = subprocess.Popen(
+                        ["sudo", "-n", "ip", "netns", "exec", "ouc", "python3", FWD_SCRIPT, ns_ip, str(port), str(FWD_PORT)],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    )
+                    fwd_target = target
+                except OSError:
+                    fwd = None
+                    fwd_target = None
+            if fwd is not None:
+                write_state(ns_ip, port)
+        else:
+            stop_fwd()
+            fwd_target = None
+            clear_state()
+finally:
+    stop_fwd()
+    clear_state()
+    try:
+        os.close(lock_fd)
+    except OSError:
+        pass

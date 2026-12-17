@@ -9,18 +9,22 @@ SESS="${XCODE_TMUX_SESSION:-xcode}"
 command -v tmux >/dev/null 2>&1 || exit 0
 tmux has-session -t "$SESS" 2>/dev/null || exit 0
 
-pane_cmd=$(tmux list-panes -t "$SESS" -F '#{pane_current_command}' 2>/dev/null | head -1)
-case "$pane_cmd" in
-  *opencode*) ;;
-  *) exit 0 ;;
-esac
+pane_is_opencode() {
+  local c
+  c=$(tmux list-panes -t "$SESS" -F '#{pane_current_command}' 2>/dev/null | head -1)
+  case "$c" in
+    *opencode*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+pane_is_opencode || exit 0
 
 PANE_DIR=$(tmux display-message -t "$SESS" -p '#{pane_current_path}' 2>/dev/null || true)
-PROMPT=$(python3 - "$DB" "$PANE_DIR" <<'PY' 2>/dev/null || true
+PROMPT=$(python3 - "$DB" "$PANE_DIR" <<'PY' || true
 import json, sqlite3, sys
 db, pane_dir = sys.argv[1], sys.argv[2]
 try:
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
     cur = con.cursor()
     row = None
     if pane_dir:
@@ -47,16 +51,22 @@ try:
         if j.get("type") == "text" and j.get("text"):
             texts.append(j["text"])
     sys.stdout.write("\n".join(texts))
-except Exception:
-    pass
+except Exception as e:
+    print(f"xcode-resume: prompt lookup failed: {e}", file=sys.stderr)
 PY
 )
 
 if [ -z "$PROMPT" ]; then
-  PROMPT="continue the previous task"
+  echo "$(date '+%m-%d %H:%M:%S') xcode-resume: no previous user prompt found; not sending"
+  exit 0
 fi
-PROMPT=$(printf '%s' "$PROMPT" | head -c 8000)
+PROMPT=$(printf '%s' "$PROMPT" | python3 -c 'import sys; s=sys.stdin.buffer.read().decode("utf-8","replace"); sys.stdout.write(s[:8000])') || {
+  echo "$(date '+%m-%d %H:%M:%S') xcode-resume: failed to truncate prompt; not sending"
+  exit 1
+}
+[ -n "$PROMPT" ] || exit 0
 
+pane_is_opencode || { echo "$(date '+%m-%d %H:%M:%S') xcode-resume: pane is no longer opencode; not sending"; exit 0; }
 tmux send-keys -t "$SESS" -l -- "$PROMPT" || exit 1
 sleep 1
 tmux send-keys -t "$SESS" Enter || exit 1

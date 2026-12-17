@@ -4,6 +4,11 @@ set -u
 SCRIPT_DIR=$(cd "$(dirname "$(readlink -f "$0")")" 2>/dev/null && pwd)
 . "$SCRIPT_DIR/ouc-common.sh"
 
+if ouc_in_target_ns; then
+  echo "zen-guard: refusing to run inside isolated netns '$OUC_NS'" >&2
+  exit 1
+fi
+
 LOGF="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/log/opencode.log"
 STATE_DIR="$OUC_USER_DATA/guard"
 STATE="$STATE_DIR/state.json"
@@ -34,7 +39,9 @@ PY
 }
 
 state_set() {
-  python3 - "$STATE" "$1" "$2" <<'PY' 2>/dev/null
+  (
+    flock 8
+    python3 - "$STATE" "$1" "$2" <<'PY' 2>/dev/null
 import json, os, sys
 p, k, v = sys.argv[1], sys.argv[2], sys.argv[3]
 try:
@@ -53,6 +60,7 @@ with open(tmp, "w") as f:
     json.dump(d, f)
 os.replace(tmp, p)
 PY
+  ) 8>"$STATE.lock" || glog "state update failed ($1)"
 }
 
 is_burnt() {
@@ -81,7 +89,10 @@ if [ ! -f "$STATE" ]; then
   OFF=0
   [ -f "$LOGF" ] && OFF=$(wc -c < "$LOGF" 2>/dev/null || echo 0)
   INO0=$(stat -c %i "$LOGF" 2>/dev/null || echo 0)
-  printf '{"blacklist":[],"offset":%s,"last_hop":0,"hops":0,"current":"","inode":"%s"}\n' "$OFF" "$INO0" > "$STATE"
+  (
+    flock 8
+    [ -f "$STATE" ] || printf '{"blacklist":[],"offset":%s,"last_hop":0,"hops":0,"current":"","inode":"%s"}\n' "$OFF" "$INO0" > "$STATE"
+  ) 8>"$STATE.lock"
 fi
 
 glog "zen-guard up (cooldown ${COOLDOWN}s, isolated netns mode)"
@@ -123,7 +134,9 @@ while true; do
   STORED_DAY=$(state_get day)
   if [ "$STORED_DAY" != "$TODAY" ]; then
     if [ -n "$STORED_DAY" ]; then
-      python3 - "$STATE" <<'PYEOF' 2>/dev/null || true
+      (
+        flock 8
+        python3 - "$STATE" <<'PYEOF' 2>/dev/null || true
 import json, os, sys
 p = sys.argv[1]
 try:
@@ -135,6 +148,7 @@ if d.get("blacklist"):
     with open(tmp, "w") as f: json.dump(d, f)
     os.replace(tmp, p)
 PYEOF
+      ) 8>"$STATE.lock"
       glog "new UTC day - blacklist cleared (quota buckets reset daily)"
     fi
     state_set day "$TODAY"
@@ -186,7 +200,10 @@ sys.exit(0 if m64(sys.argv[1])==m64(sys.argv[2]) else 1)
       NOW=$(date +%s)
       state_set last_hop "$NOW"
       state_set current "$NEW"
-      HN=$(python3 - "$STATE" "$NOW" <<'PYEOF' 2>/dev/null || echo 0
+      HN=$(
+        (
+          flock 8
+          python3 - "$STATE" "$NOW" <<'PYEOF' 2>/dev/null
 import json, os, sys
 p, now = sys.argv[1], int(sys.argv[2])
 try:
@@ -199,7 +216,8 @@ with open(tmp, "w") as f: json.dump(d, f)
 os.replace(tmp, p)
 print(len(hops))
 PYEOF
-)
+        ) 8>"$STATE.lock" || echo 0
+      )
       if [ "${HN:-0}" -ge 3 ] 2>/dev/null; then
         printf 'BLOATED SESSION SUSPECTED\n%s: %s rotations in 30 min; quota still hitting after rotation.\nAction: open a FRESH xcode session (new chat) and continue there; a long session keeps burning calls even on a fresh IP.\n' "$(date '+%m-%d %H:%M:%S')" "$HN" > "$STATE_DIR/alert.txt"
         glog "ALERT: $HN rotations in 30 min - session may be bloated; see guard/alert.txt"
@@ -213,8 +231,6 @@ PYEOF
         ( sleep 5; bash "$SCRIPT_DIR/xcode-resume.sh" >> "$GUARD_LOG" 2>&1 ) &
       fi
     else
-      NOW=$(date +%s)
-      state_set last_hop "$NOW"
       glog "rotation failed - keeper will keep tunnel alive, retrying next tick"
     fi
   elif [ "$WALL" = 1 ]; then

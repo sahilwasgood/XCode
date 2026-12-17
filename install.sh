@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 
-export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$HOME/.local/bin:$HOME/.opencode/bin:$PATH"
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$HOME/.local/bin:$HOME/.opencode/bin:${PATH:-}"
 
 BRAND="opencode-unlimited"
 DEST="$HOME/.local/share/$BRAND"
@@ -124,7 +124,7 @@ if [ -z "$SRC" ] || [ ! -f "$SRC/scripts/ouc-root.sh" ]; then
   TMP_SRC=$(mktemp -d)
   trap 'rm -rf "$TMP_SRC"' EXIT
   mkdir -p "$TMP_SRC/scripts"
-  for f in ouc-common.sh ouc-firewall.sh ouc-root.sh warp-keeper.sh zen-lane.sh zen-guard.sh zen-hop.sh doctor.sh ouc-ctl.sh; do
+  for f in ouc-common.sh ouc-firewall.sh ouc-root.sh warp-keeper.sh zen-lane.sh zen-guard.sh zen-hop.sh doctor.sh ouc-ctl.sh xcode-send.sh xcode-resume.sh xcode-bridge.py xcode-forward.py; do
     curl -fsSL "$RAW/scripts/$f" -o "$TMP_SRC/scripts/$f" || die "failed to fetch $f"
   done
   SRC="$TMP_SRC"
@@ -276,8 +276,8 @@ ensure_warp_libs
 ok "warp ready: $WARP_CLI"
 
 mkdir -p "$DEST/scripts" "$HOME/.local/bin"
-cp "$SRC/scripts/"*.sh "$DEST/scripts/"
-chmod +x "$DEST/scripts/"*.sh
+cp "$SRC/scripts/"*.sh "$SRC/scripts/"*.py "$DEST/scripts/"
+chmod +x "$DEST/scripts/"*.sh "$DEST/scripts/"*.py
 
 sudo mkdir -p "$LIBEXEC"
 sudo install -m 644 "$SRC/scripts/ouc-common.sh" "$LIBEXEC/ouc-common.sh"
@@ -308,7 +308,11 @@ if [ "$OC_REAL" = "$SHIM" ]; then
   die "refusing to use the xcode shim as the real binary"
 fi
 rm -f "$SHIM"
-printf '#!/usr/bin/env bash\nexport OUC_REAL_BIN="%s"\nexec bash "%s/scripts/zen-lane.sh" "$@"\n' "$OC_REAL" "$DEST" > "$SHIM"
+{
+  echo '#!/usr/bin/env bash'
+  printf 'export OUC_REAL_BIN=%q\n' "$OC_REAL"
+  printf 'exec bash %q "$@"\n' "$DEST/scripts/zen-lane.sh"
+} > "$SHIM"
 chmod +x "$SHIM"
 ok "opencode shim installed"
 
@@ -316,9 +320,7 @@ say "starting isolated warp netns"
 sudo "$ROOT_BIN" start || die "failed to start isolated warp netns"
 
 mkdir -p "$DEST/guard"
-if flock -n "$DEST/guard/guard.lock" true 2>/dev/null; then
-  setsid bash "$DEST/scripts/zen-guard.sh" </dev/null >/dev/null 2>&1 &
-fi
+setsid bash "$DEST/scripts/zen-guard.sh" </dev/null >/dev/null 2>&1 &
 
 V6=$(sudo "$ROOT_BIN" v6 2>/dev/null || true)
 case "$V6" in
