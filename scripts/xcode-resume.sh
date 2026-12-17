@@ -3,7 +3,8 @@
 # Called automatically by zen-guard after a successful rotation; also runnable by hand.
 set -u
 
-DB="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db"
+DB="${OPENCODE_DB:-$HOME/.local/share/opencode-unlimited/lane/opencode.db}"
+[ -f "$DB" ] || DB="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db"
 SESS="${XCODE_TMUX_SESSION:-xcode}"
 
 command -v tmux >/dev/null 2>&1 || exit 0

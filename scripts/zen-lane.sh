@@ -27,6 +27,13 @@ fi
 
 [ "${OUC_DIRECT:-0}" = 1 ] && exec "$REAL" "$@"
 
+# Keep lane state and DB isolated from the host opencode service: a shared
+# service.json made the host and lane servers evict each other in a loop.
+LANE_BASE="$OUC_USER_DATA/lane"
+export XDG_STATE_HOME="$LANE_BASE/state"
+export OPENCODE_DB="$LANE_BASE/opencode.db"
+mkdir -p "$XDG_STATE_HOME" "$LANE_BASE"
+
 # Run inside a dedicated tmux session so zen-guard can auto-resend the last
 # prompt after a rotation (tmux send-keys). Skipped inside tmux already,
 # without a tty, or when XCODE_NO_TMUX=1.
