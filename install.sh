@@ -124,7 +124,7 @@ if [ -z "$SRC" ] || [ ! -f "$SRC/scripts/ouc-root.sh" ]; then
   TMP_SRC=$(mktemp -d)
   trap 'rm -rf "$TMP_SRC"' EXIT
   mkdir -p "$TMP_SRC/scripts"
-  for f in ouc-common.sh ouc-firewall.sh ouc-root.sh warp-keeper.sh zen-lane.sh zen-guard.sh zen-hop.sh doctor.sh ouc-ctl.sh xcode-send.sh xcode-resume.sh xcode-bridge.py xcode-forward.py xcode-db-exclusive.py; do
+  for f in ouc-common.sh ouc-firewall.sh ouc-root.sh warp-keeper.sh zen-lane.sh zen-guard.sh zen-hop.sh doctor.sh ouc-ctl.sh xcode-send.sh xcode-resume.sh xcode-bridge.py xcode-forward.py xcode-db-exclusive.py opencode2-host.sh; do
     curl -fsSL "$RAW/scripts/$f" -o "$TMP_SRC/scripts/$f" || die "failed to fetch $f"
   done
   SRC="$TMP_SRC"
@@ -290,6 +290,7 @@ ln -sf "$DEST/scripts/xcode-send.sh" "$HOME/.local/bin/xcode-send"
 ln -sf "$DEST/scripts/zen-hop.sh" "$HOME/.local/bin/xcode-hop"
 ln -sf "$DEST/scripts/doctor.sh"  "$HOME/.local/bin/xcode-doctor"
 ln -sf "$DEST/scripts/ouc-ctl.sh" "$HOME/.local/bin/xcode-ctl"
+ln -sf "$DEST/scripts/opencode2-host.sh" "$HOME/.local/bin/opencode2"
 ln -sf "$DEST/scripts/zen-hop.sh" "$HOME/.local/bin/${BRAND}-hop"
 ln -sf "$DEST/scripts/doctor.sh"  "$HOME/.local/bin/${BRAND}-doctor"
 ln -sf "$DEST/scripts/ouc-ctl.sh" "$HOME/.local/bin/${BRAND}-ctl"

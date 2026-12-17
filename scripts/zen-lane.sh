@@ -94,5 +94,5 @@ rc=$?
 rm -f "$ENVF"
 trap - EXIT
 # Release the shared DB if the lane server outlives the TUI.
-python3 "$SCRIPT_DIR/xcode-db-exclusive.py" "${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db" >/dev/null 2>&1 || true
+python3 "$SCRIPT_DIR/xcode-db-exclusive.py" "${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db" --netns "/var/run/netns/$OUC_NS" >/dev/null 2>&1 || true
 exit $rc

@@ -1,15 +1,25 @@
 #!/usr/bin/env python3
-"""Kill every other opencode runtime process and holder of the shared DB files."""
+"""Kill every other opencode runtime process and holder of the shared DB files.
+
+With --netns PATH, only processes in that network namespace are targeted.
+"""
 import os, signal, sys, time
 
-if len(sys.argv) != 2:
-    print("usage: xcode-db-exclusive.py <opencode.db>", file=sys.stderr)
+args = sys.argv[1:]
+if len(args) not in (1, 3) or (len(args) == 3 and args[1] != "--netns"):
+    print("usage: xcode-db-exclusive.py <opencode.db> [--netns <netns-path>]", file=sys.stderr)
     sys.exit(2)
 
-db = os.path.realpath(sys.argv[1])
+db = os.path.realpath(args[0])
 db_files = {db, db + "-wal", db + "-shm"}
 self_pid = os.getpid()
 parent_pid = os.getppid()
+netns_inode = None
+if len(args) == 3:
+    try:
+        netns_inode = os.stat(args[2]).st_ino
+    except OSError:
+        sys.exit(0)
 
 
 def proc_info(pid):
@@ -60,6 +70,12 @@ def scan():
         pid = int(entry)
         if pid in (1, self_pid, parent_pid):
             continue
+        if netns_inode is not None:
+            try:
+                if os.stat(f"/proc/{pid}/ns/net").st_ino != netns_inode:
+                    continue
+            except OSError:
+                continue
         info = proc_info(pid)
         if info is None:
             continue
