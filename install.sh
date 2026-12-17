@@ -124,7 +124,7 @@ if [ -z "$SRC" ] || [ ! -f "$SRC/scripts/ouc-root.sh" ]; then
   TMP_SRC=$(mktemp -d)
   trap 'rm -rf "$TMP_SRC"' EXIT
   mkdir -p "$TMP_SRC/scripts"
-  for f in ouc-common.sh ouc-firewall.sh ouc-root.sh warp-keeper.sh zen-lane.sh zen-guard.sh zen-hop.sh doctor.sh ouc-ctl.sh xcode-send.sh xcode-resume.sh xcode-bridge.py xcode-forward.py; do
+  for f in ouc-common.sh ouc-firewall.sh ouc-root.sh warp-keeper.sh zen-lane.sh zen-guard.sh zen-hop.sh doctor.sh ouc-ctl.sh xcode-send.sh xcode-resume.sh xcode-bridge.py xcode-forward.py xcode-db-exclusive.py; do
     curl -fsSL "$RAW/scripts/$f" -o "$TMP_SRC/scripts/$f" || die "failed to fetch $f"
   done
   SRC="$TMP_SRC"
