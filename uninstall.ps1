@@ -12,6 +12,7 @@ if (-not $Yes) {
 }
 
 if (Stop-XcodeGuard) { Write-Host "[ok] xcode-guard stopped" }
+try { Unregister-ScheduledTask -TaskName 'XcodeGhAutoLogout' -Confirm:$false -ErrorAction Stop; Write-Host "[ok] GitHub auto-logout task removed" } catch {}
 Disconnect-WarpProxy
 Write-Host "[ok] WARP proxy lane disconnected (host direct, as before)"
 
