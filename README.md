@@ -91,6 +91,22 @@ The tmux window is named `XCode`, the pane title is set, and a splash banner (`X
 xcode-ctl stop   # tear down namespace, veth, host NAT rules
 ```
 
+## Windows (native, PowerShell)
+
+Windows has no network namespaces, so `xcode-windows` uses the two native primitives with the same user-visible effect: Cloudflare WARP in **local-proxy mode** (only proxy-configured apps tunnel; host/phone/other sessions stay direct) plus a private `opencode --standalone` server whose own process env carries the proxy vars. All Linux features are ported — auto-quota guard, dead-tunnel watchdog, daily blacklist decay, bloated-session alert, auto-resend (focus-checked), hop/doctor/ctl/send/resume, uninstall — see [WINDOWS.md](WINDOWS.md). No Linux file is changed by the Windows port.
+
+```powershell
+cd XCode
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+xcode
+```
+
+## Uninstall (Windows)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
+```
+
 ## License / credits
 
 MIT (see `LICENSE`). Fork of [ignicat/opencode-unlimited-usage](https://github.com/ignicat/opencode-unlimited-usage); design lineage traces to the ElectronBreach/ShadowySphinX wartime scripts. Cloudflare WARP is a trademark of Cloudflare, Inc.; this tool is not affiliated with Cloudflare or OpenCode.
